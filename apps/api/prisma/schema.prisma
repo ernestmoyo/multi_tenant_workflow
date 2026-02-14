@@ -1,0 +1,419 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Enums ────────────────────────────────────────────────────────
+
+enum FunctionalRole {
+  IO
+  ANALYST
+  SECTOR_MGR
+  UPSTREAM
+  RISK
+  PORTFOLIO
+  WORKOUT
+  ES_OPS
+  ES_ENV
+  ES_SOC
+  ES_POLICY
+  GOVERNANCE
+  LEGAL
+  INTEGRITY
+  CAO_LIAISON
+  IMPACT
+  TREASURY
+  CONTROLLER
+  DISBURSEMENT
+  ANALYTICS
+  COUNTRY_MGR
+  COUNTRY_ECON
+  EXEC
+}
+
+enum SystemRole {
+  SUPER_ADMIN
+  TENANT_ADMIN
+  PROJECT_ADMIN
+  VIEWER
+  EXTERNAL_REVIEWER
+}
+
+enum ProjectStage {
+  PIPELINE
+  CONCEPT
+  APPRAISAL
+  IC_REVIEW
+  NEGOTIATION
+  BOARD
+  COMMITMENT
+  SUPERVISION
+  EVALUATION
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ON_HOLD
+  DROPPED
+  COMPLETED
+  CANCELLED
+}
+
+enum InstrumentType {
+  LOAN
+  EQUITY
+  GUARANTEE
+  QUASI_EQUITY
+  ADVISORY
+}
+
+enum ESCategory {
+  A
+  B
+  FI
+  FI_1
+  FI_2
+  FI_3
+  C
+}
+
+enum DocumentType {
+  CONCEPT_NOTE
+  APPRAISAL_MEMO
+  IC_PAPER
+  BOARD_PAPER
+  SUPERVISION_NOTE
+  ESRS
+  ESAP
+  LEGAL_OPINION
+  TERM_SHEET
+  CP_CHECKLIST
+  XPSR
+}
+
+enum DocumentVersionLabel {
+  DRAFT_INTERNAL
+  DRAFT_CROSSFUNCTIONAL
+  SUBMITTED
+  CLEARED
+  ARCHIVED
+}
+
+enum CommentStatus {
+  OPEN
+  IN_DISCUSSION
+  AGREED_TO_IMPLEMENT
+  CLOSED_ADOPTED
+  CLOSED_NOT_ADOPTED
+  DEFERRED
+}
+
+enum CommentSeverity {
+  CRITICAL
+  MAJOR
+  STANDARD
+  MINOR
+  OBSERVATION
+}
+
+enum ChecklistItemStatus {
+  NOT_STARTED
+  COMPLIANT
+  NON_COMPLIANT
+  NOT_APPLICABLE
+  DEFERRED
+}
+
+enum ChecklistOverallStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  BLOCKED
+}
+
+enum ReviewStatusEnum {
+  PENDING
+  IN_PROGRESS
+  CLEARED
+  CLEARED_WITH_CONDITIONS
+  REJECTED
+}
+
+enum SubscriptionTier {
+  STANDARD
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+// ─── Models ───────────────────────────────────────────────────────
+
+model Tenant {
+  id               String           @id @default(uuid()) @db.Uuid
+  name             String           @db.VarChar(255)
+  slug             String           @unique @db.VarChar(100)
+  config           Json             @default("{}")
+  subscriptionTier SubscriptionTier @default(STANDARD) @map("subscription_tier")
+  isActive         Boolean          @default(true) @map("is_active")
+  createdAt        DateTime         @default(now()) @map("created_at")
+  updatedAt        DateTime         @updatedAt @map("updated_at")
+
+  users     User[]
+  projects  Project[]
+  auditLogs AuditLog[]
+
+  @@map("tenants")
+}
+
+model User {
+  id             String           @id @default(uuid()) @db.Uuid
+  tenantId       String           @map("tenant_id") @db.Uuid
+  tenant         Tenant           @relation(fields: [tenantId], references: [id])
+  email          String           @db.VarChar(320)
+  passwordHash   String?          @map("password_hash")
+  fullName       String           @map("full_name") @db.VarChar(255)
+  title          String?          @db.VarChar(255)
+  department     String?          @db.VarChar(255)
+  functionalRole FunctionalRole   @map("functional_role")
+  secondaryRoles FunctionalRole[] @default([]) @map("secondary_roles")
+  systemRole     SystemRole       @default(VIEWER) @map("system_role")
+  isActive       Boolean          @default(true) @map("is_active")
+  ssoSubjectId   String?          @unique @map("sso_subject_id") @db.VarChar(255)
+  preferences    Json             @default("{}") @db.JsonB
+  lastLoginAt    DateTime?        @map("last_login_at")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  ownedDocuments Document[]
+  ledProjects    Project[]        @relation("io_lead")
+  comments       Comment[]        @relation("commenter")
+  ownedComments  Comment[]        @relation("comment_owner")
+  resolvedComments Comment[]      @relation("comment_resolver")
+  completedChecklists Checklist[] @relation("checklist_completer")
+  assessedItems  ChecklistItem[]  @relation("item_assessor")
+  stageTransitions StageGateRecord[] @relation("transitioner")
+  stageOverrides   StageGateRecord[] @relation("override_approver")
+  reviews        Review[]
+  auditLogs      AuditLog[]       @relation("audit_actor")
+
+  @@unique([tenantId, email])
+  @@index([tenantId])
+  @@map("users")
+}
+
+model Project {
+  id                   String         @id @default(uuid()) @db.Uuid
+  tenantId             String         @map("tenant_id") @db.Uuid
+  tenant               Tenant         @relation(fields: [tenantId], references: [id])
+  projectNumber        String         @map("project_number") @db.VarChar(50)
+  name                 String         @db.VarChar(500)
+  clientName           String         @map("client_name") @db.VarChar(500)
+  countryCodes         String[]       @default([]) @map("country_codes")
+  sector               String?        @db.VarChar(100)
+  subSector            String?        @map("sub_sector") @db.VarChar(100)
+  instrumentType       InstrumentType @map("instrument_type")
+  proposedAmountUsd    Decimal?       @map("proposed_amount_usd") @db.Decimal(15, 2)
+  totalProjectCostUsd  Decimal?       @map("total_project_cost_usd") @db.Decimal(15, 2)
+  esCategory           ESCategory?    @map("es_category")
+  currentStage         ProjectStage   @default(PIPELINE) @map("current_stage")
+  status               ProjectStatus  @default(ACTIVE)
+  ioLeadId             String?        @map("io_lead_id") @db.Uuid
+  ioLead               User?          @relation("io_lead", fields: [ioLeadId], references: [id])
+  teamMembers          Json           @default("[]") @map("team_members") @db.JsonB
+  metadata             Json           @default("{}") @db.JsonB
+  createdAt            DateTime       @default(now()) @map("created_at")
+  updatedAt            DateTime       @updatedAt @map("updated_at")
+
+  documents       Document[]
+  comments        Comment[]
+  checklists      Checklist[]
+  stageGateRecords StageGateRecord[]
+  reviews         Review[]
+  auditLogs       AuditLog[]
+
+  @@unique([tenantId, projectNumber])
+  @@index([tenantId])
+  @@index([tenantId, currentStage])
+  @@index([tenantId, status])
+  @@map("projects")
+}
+
+model Document {
+  id              String               @id @default(uuid()) @db.Uuid
+  projectId       String               @map("project_id") @db.Uuid
+  project         Project              @relation(fields: [projectId], references: [id])
+  tenantId        String               @map("tenant_id") @db.Uuid
+  stage           ProjectStage
+  documentType    DocumentType         @map("document_type")
+  version         Int                  @default(1)
+  versionLabel    DocumentVersionLabel @default(DRAFT_INTERNAL) @map("version_label")
+  fileName        String               @map("file_name") @db.VarChar(500)
+  fileStorageKey  String               @map("file_storage_key") @db.VarChar(1024)
+  fileHash        String               @map("file_hash") @db.VarChar(64)
+  fileSizeBytes   BigInt               @map("file_size_bytes")
+  mimeType        String               @map("mime_type") @db.VarChar(100)
+  ownerId         String               @map("owner_id") @db.Uuid
+  owner           User                 @relation(fields: [ownerId], references: [id])
+  isCanonical     Boolean              @default(false) @map("is_canonical")
+  predecessorId   String?              @map("predecessor_id") @db.Uuid
+  predecessor     Document?            @relation("version_chain", fields: [predecessorId], references: [id])
+  successors      Document[]           @relation("version_chain")
+  uploadedAt      DateTime             @default(now()) @map("uploaded_at")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
+
+  comments Comment[]
+
+  @@index([projectId])
+  @@index([tenantId])
+  @@index([projectId, documentType, isCanonical])
+  @@map("documents")
+}
+
+model Comment {
+  id                String          @id @default(uuid()) @db.Uuid
+  documentId        String          @map("document_id") @db.Uuid
+  document          Document        @relation(fields: [documentId], references: [id])
+  projectId         String          @map("project_id") @db.Uuid
+  project           Project         @relation(fields: [projectId], references: [id])
+  tenantId          String          @map("tenant_id") @db.Uuid
+  sequenceNumber    Int             @map("sequence_number")
+  sectionReference  String?         @map("section_reference") @db.VarChar(255)
+  commentText       String          @map("comment_text")
+  commenterId       String          @map("commenter_id") @db.Uuid
+  commenter         User            @relation("commenter", fields: [commenterId], references: [id])
+  commenterFunction FunctionalRole  @map("commenter_function")
+  severity          CommentSeverity @default(STANDARD)
+  ownerId           String          @map("owner_id") @db.Uuid
+  owner             User            @relation("comment_owner", fields: [ownerId], references: [id])
+  status            CommentStatus   @default(OPEN)
+  resolutionText    String?         @map("resolution_text")
+  resolutionDate    DateTime?       @map("resolution_date")
+  resolvedById      String?         @map("resolved_by_id") @db.Uuid
+  resolvedBy        User?           @relation("comment_resolver", fields: [resolvedById], references: [id])
+  dueDate           DateTime?       @map("due_date")
+  isBlocking        Boolean         @default(false) @map("is_blocking")
+  parentCommentId   String?         @map("parent_comment_id") @db.Uuid
+  parentComment     Comment?        @relation("comment_thread", fields: [parentCommentId], references: [id])
+  replies           Comment[]       @relation("comment_thread")
+  attachments       Json            @default("[]") @db.JsonB
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@index([projectId, status])
+  @@index([ownerId, status])
+  @@index([documentId, sequenceNumber])
+  @@index([tenantId])
+  @@map("comments")
+}
+
+model Checklist {
+  id             String               @id @default(uuid()) @db.Uuid
+  projectId      String               @map("project_id") @db.Uuid
+  project        Project              @relation(fields: [projectId], references: [id])
+  tenantId       String               @map("tenant_id") @db.Uuid
+  stage          ProjectStage
+  functionalRole FunctionalRole       @map("functional_role")
+  templateId     String?              @map("template_id") @db.Uuid
+  completedById  String?              @map("completed_by_id") @db.Uuid
+  completedBy    User?                @relation("checklist_completer", fields: [completedById], references: [id])
+  completedAt    DateTime?            @map("completed_at")
+  overallStatus  ChecklistOverallStatus @default(PENDING) @map("overall_status")
+  createdAt      DateTime             @default(now()) @map("created_at")
+  updatedAt      DateTime             @updatedAt @map("updated_at")
+
+  items ChecklistItem[]
+
+  @@index([projectId, stage])
+  @@index([tenantId])
+  @@map("checklists")
+}
+
+model ChecklistItem {
+  id               String              @id @default(uuid()) @db.Uuid
+  checklistId      String              @map("checklist_id") @db.Uuid
+  checklist        Checklist           @relation(fields: [checklistId], references: [id])
+  itemCode         String              @map("item_code") @db.VarChar(20)
+  itemText         String              @map("item_text")
+  category         String?             @db.VarChar(100)
+  isMandatory      Boolean             @default(true) @map("is_mandatory")
+  status           ChecklistItemStatus @default(NOT_STARTED)
+  evidenceNotes    String?             @map("evidence_notes")
+  linkedCommentIds String[]            @default([]) @map("linked_comment_ids") @db.Uuid
+  assessedById     String?             @map("assessed_by_id") @db.Uuid
+  assessedBy       User?               @relation("item_assessor", fields: [assessedById], references: [id])
+  assessedAt       DateTime?           @map("assessed_at")
+  createdAt        DateTime            @default(now()) @map("created_at")
+  updatedAt        DateTime            @updatedAt @map("updated_at")
+
+  @@index([checklistId])
+  @@map("checklist_items")
+}
+
+model StageGateRecord {
+  id                   String       @id @default(uuid()) @db.Uuid
+  projectId            String       @map("project_id") @db.Uuid
+  project              Project      @relation(fields: [projectId], references: [id])
+  tenantId             String       @map("tenant_id") @db.Uuid
+  fromStage            ProjectStage @map("from_stage")
+  toStage              ProjectStage @map("to_stage")
+  transitionedById     String       @map("transitioned_by_id") @db.Uuid
+  transitionedBy       User         @relation("transitioner", fields: [transitionedById], references: [id])
+  transitionedAt       DateTime     @default(now()) @map("transitioned_at")
+  gateSnapshot         Json         @map("gate_snapshot") @db.JsonB
+  overrideReason       String?      @map("override_reason")
+  overrideApprovedById String?      @map("override_approved_by_id") @db.Uuid
+  overrideApprovedBy   User?        @relation("override_approver", fields: [overrideApprovedById], references: [id])
+  createdAt            DateTime     @default(now()) @map("created_at")
+
+  @@index([projectId])
+  @@index([tenantId])
+  @@map("stage_gate_records")
+}
+
+model Review {
+  id             String           @id @default(uuid()) @db.Uuid
+  projectId      String           @map("project_id") @db.Uuid
+  project        Project          @relation(fields: [projectId], references: [id])
+  tenantId       String           @map("tenant_id") @db.Uuid
+  stage          ProjectStage
+  documentId     String?          @map("document_id") @db.Uuid
+  functionalRole FunctionalRole   @map("functional_role")
+  reviewerId     String           @map("reviewer_id") @db.Uuid
+  reviewer       User             @relation(fields: [reviewerId], references: [id])
+  status         ReviewStatusEnum @default(PENDING)
+  conditions     String?
+  clearedAt      DateTime?        @map("cleared_at")
+  slaDeadline    DateTime?        @map("sla_deadline")
+  createdAt      DateTime         @default(now()) @map("created_at")
+  updatedAt      DateTime         @updatedAt @map("updated_at")
+
+  @@index([projectId, stage])
+  @@index([tenantId])
+  @@map("reviews")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  tenantId   String   @map("tenant_id") @db.Uuid
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  entityType String   @map("entity_type") @db.VarChar(50)
+  entityId   String   @map("entity_id") @db.Uuid
+  action     String   @db.VarChar(100)
+  changes    Json     @default("{}") @db.JsonB
+  actorId    String?  @map("actor_id") @db.Uuid
+  actor      User?    @relation("audit_actor", fields: [actorId], references: [id])
+  projectId  String?  @map("project_id") @db.Uuid
+  project    Project? @relation(fields: [projectId], references: [id])
+  ipAddress  String?  @map("ip_address") @db.VarChar(45)
+  userAgent  String?  @map("user_agent") @db.VarChar(500)
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId])
+  @@index([entityType, entityId])
+  @@index([tenantId, createdAt])
+  @@map("audit_logs")
+}
